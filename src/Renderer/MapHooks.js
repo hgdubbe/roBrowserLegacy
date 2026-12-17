@@ -31,6 +31,8 @@
  *   light(light)         the sun and sky to use this frame, or null for the
  *                        map's: { ambient: [r,g,b], diffuse: [r,g,b] }
  *   actorShadows()       partial ActorShadows settings before the entity pass
+ *   actorColor(actor)   RGB multiplier for the main sprite layers or null.
+ *                       Receives a snapshot of position, objecttype and isSelf.
  *   free(gl)             the map is going away, or the hook is: let go of
  *                        everything made with gl
  *
@@ -43,6 +45,8 @@
 import { defaults, override } from './ActorShadows.js';
 
 const _hooks = [];
+// Refresh on registration changes, never copy the hook list per sprite.
+let _actorHooks = [];
 let _gl = null;
 let _map = null;
 
@@ -66,6 +70,7 @@ function remove(hook) {
 		return;
 	}
 	_hooks.splice(index, 1);
+	_actorHooks = _hooks.filter(entry => typeof entry.actorColor === 'function');
 	if (_map && typeof hook.free === 'function') {
 		try {
 			hook.free(_gl);
@@ -84,6 +89,9 @@ function register(hook) {
 		throw new Error('MapHooks.register takes an object');
 	}
 	_hooks.push(hook);
+	if (typeof hook.actorColor === 'function') {
+		_actorHooks = _actorHooks.concat(hook);
+	}
 	if (_map && typeof hook.init === 'function') {
 		call(hook, 'init', _gl, _map);
 	}
@@ -228,4 +236,27 @@ function actorShadows(mapLight) {
 	return settings;
 }
 
-export default { actorShadows, register, mapReady, mapFree, stage, replaces, light, modelNames, modelsReady };
+function actorColor(position, objecttype, isSelf) {
+	if (!_map || !_actorHooks.length) {
+		return null;
+	}
+	const actor = Object.freeze({ position: Object.freeze(Array.from(position)), objecttype, isSelf });
+	let result = null;
+	for (const hook of _actorHooks) {
+		try {
+			const color = hook.actorColor(actor);
+			if (!rgb(color) || color[0] < 0 || color[1] < 0 || color[2] < 0) {
+				continue;
+			}
+			result ??= [1, 1, 1];
+			for (let i = 0; i < 3; i++) {
+				result[i] *= color[i];
+			}
+		} catch (error) {
+			fail(hook, 'actorColor', error);
+		}
+	}
+	return result;
+}
+
+export default { actorShadows, register, mapReady, mapFree, stage, replaces, light, actorColor, modelNames, modelsReady };
